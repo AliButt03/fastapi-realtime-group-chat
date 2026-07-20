@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { AuthPanel } from "./AuthPanel";
 import { ChatPanel } from "./ChatPanel";
 import { GroupSidebar } from "./GroupSidebar";
+import { useMessagePolling } from "@/hooks/useMessagePolling";
 import { ApiError } from "@/lib/api";
 import {
   consumeGoogleLoginFragment,
@@ -57,6 +58,17 @@ export function ChatApp() {
       : "An unexpected error occurred.";
     setStatus({ text, error: true });
   }
+
+  // Opening a group enables the hook. Its response is already deduplicated,
+  // so replacing this state causes ChatPanel to render only genuinely new
+  // messages. Clearing the group on logout triggers the hook's abort cleanup.
+  useMessagePolling({
+    groupId: activeGroup?.id ?? null,
+    enabled: user !== null && activeGroup !== null,
+    messages,
+    onMessagesChange: setMessages,
+    onError: reportError,
+  });
 
   async function perform(action: () => Promise<void>): Promise<boolean> {
     setBusy(true);
@@ -212,7 +224,7 @@ export function ChatApp() {
     <>
       <header className="site-header">
         <div>
-          <p className="eyebrow">Phase 1 · REST</p>
+          <p className="eyebrow">Phase 2 · REST polling</p>
           <h1>FastAPI Group Chat</h1>
         </div>
         {user && (

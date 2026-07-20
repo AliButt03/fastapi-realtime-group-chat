@@ -33,6 +33,7 @@ interface ApiRequestOptions {
   method?: "GET" | "POST";
   body?: unknown;
   authenticated?: boolean;
+  signal?: AbortSignal;
 }
 
 
@@ -61,7 +62,7 @@ export async function apiRequest<T>(
   path: string,
   options: ApiRequestOptions = {},
 ): Promise<T> {
-  const { method = "GET", body, authenticated = true } = options;
+  const { method = "GET", body, authenticated = true, signal } = options;
   const headers = new Headers({ Accept: "application/json" });
   const token = getAccessToken();
 
@@ -78,8 +79,12 @@ export async function apiRequest<T>(
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
       cache: "no-store",
+      signal,
     });
-  } catch {
+  } catch (error) {
+    // Polling cleanup intentionally aborts fetch. Preserve that abort so the
+    // polling hook can treat it as lifecycle cleanup rather than an API error.
+    if (error instanceof Error && error.name === "AbortError") throw error;
     throw new ApiError("The API could not be reached. Check that FastAPI is running.");
   }
 
