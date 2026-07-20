@@ -14,6 +14,12 @@ __pycache__/
 .coverage
 htmlcov/
 
+# Next.js dependencies, build output, and test coverage
+frontend/node_modules/
+frontend/.next/
+frontend/coverage/
+frontend/*.tsbuildinfo
+
 # Build and packaging output
 build/
 dist/

@@ -1,12 +1,12 @@
-FROM python:3.13.5-alpine
+FROM node:22-alpine
 
-ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
+WORKDIR /app
 
-WORKDIR /frontend
+COPY package.json package-lock.json ./
+RUN npm ci
 
-COPY frontend /frontend
+COPY . ./
 
 EXPOSE 3000
 
-CMD ["python", "server.py"]
+CMD ["npm", "run", "dev", "--", "--hostname", "0.0.0.0"]
