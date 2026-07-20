@@ -1,0 +1,16 @@
+# Project Agent Instructions
+
+- Build the assignment incrementally on its required cumulative feature branches.
+- Use FastAPI, Python 3.13, PostgreSQL, SQLAlchemy, Alembic, Pydantic, and Psycopg.
+- Keep transport, business rules, and persistence concerns in route, service, and repository layers.
+- Use Celery instead of BullMQ and add Redis only when the Celery phase begins.
+- Use FastAPI WebSockets instead of Socket.IO. Do not use SSE.
+- Keep the frontend separate and use modular HTML, CSS, and vanilla JavaScript only.
+- Do not create future-phase files or the complete final directory tree early.
+- Add the frontend only at the Phase 1 REST frontend checkpoint.
+- Prefer clear names and small functions. Comment only non-obvious flow, ownership, ACL, or security decisions.
+- Validate input, enforce database constraints, and keep authentication separate from authorization.
+- Add PostgreSQL-backed tests for database behavior and mock external services.
+- Ask before installing packages or running destructive commands.
+- Maintain `.env.example` with placeholders and never commit `.env` or real secrets.
+- Never push automatically. Report when a branch is ready and wait for explicit Git instructions.
