@@ -26,6 +26,16 @@ def get_current_user(
     session: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> User:
+    return resolve_current_user(token, session, settings)
+
+
+def resolve_current_user(
+    token: str,
+    session: Session,
+    settings: Settings,
+) -> User:
+    """Resolve a JWT to an active user for HTTP or WebSocket transports."""
+
     try:
         payload = decode_access_token(token, settings)
         subject = payload.get("sub")

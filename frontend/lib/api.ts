@@ -82,8 +82,8 @@ export async function apiRequest<T>(
       signal,
     });
   } catch (error) {
-    // Polling cleanup intentionally aborts fetch. Preserve that abort so the
-    // polling hook can treat it as lifecycle cleanup rather than an API error.
+    // Group changes may abort history or reconnect catch-up requests. Preserve
+    // that signal so lifecycle cleanup is not presented as an API failure.
     if (error instanceof Error && error.name === "AbortError") throw error;
     throw new ApiError("The API could not be reached. Check that FastAPI is running.");
   }

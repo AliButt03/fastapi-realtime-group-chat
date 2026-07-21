@@ -7,6 +7,8 @@ from .api.routes.groups import router as groups_router
 from .api.routes.messages import router as messages_router
 from .api.routes.oidc import router as oidc_router
 from .core.config import Settings, get_settings
+from .websocket.manager import ConnectionManager
+from .websocket.routes import router as websocket_router
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -19,6 +21,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         docs_url=f"{app_settings.api_v1_prefix}/docs",
         openapi_url=f"{app_settings.api_v1_prefix}/openapi.json",
     )
+    application.state.websocket_manager = ConnectionManager()
     application.add_middleware(
         SessionMiddleware,
         secret_key=app_settings.oidc_session_secret_key,
@@ -48,6 +51,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     application.include_router(
         messages_router,
+        prefix=app_settings.api_v1_prefix,
+    )
+    application.include_router(
+        websocket_router,
         prefix=app_settings.api_v1_prefix,
     )
 

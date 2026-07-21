@@ -24,7 +24,7 @@ class MessageService:
         sender_id: int,
         request: MessageCreate,
     ) -> Message:
-        self._require_group_access(group_id=group_id, user_id=sender_id)
+        self.require_group_access(group_id=group_id, user_id=sender_id)
         try:
             message = self.messages.add_user_message(
                 group_id=group_id,
@@ -48,7 +48,7 @@ class MessageService:
         before_id: int | None,
         after_id: int | None,
     ) -> MessagePage:
-        self._require_group_access(group_id=group_id, user_id=user_id)
+        self.require_group_access(group_id=group_id, user_id=user_id)
         messages, has_more = self.messages.list_for_group(
             group_id=group_id,
             limit=limit,
@@ -60,7 +60,9 @@ class MessageService:
             has_more=has_more,
         )
 
-    def _require_group_access(self, *, group_id: int, user_id: int) -> None:
+    def require_group_access(self, *, group_id: int, user_id: int) -> None:
+        """Verify group existence and membership without reading messages."""
+
         if self.groups.get_by_id(group_id) is None:
             raise GroupNotFoundError
         self.acl.require_group_member(group_id=group_id, user_id=user_id)

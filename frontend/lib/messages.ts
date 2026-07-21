@@ -1,5 +1,5 @@
 import { apiRequest } from "./api";
-import type { Message, MessagePage } from "./types";
+import type { MessagePage } from "./types";
 
 
 interface LoadMessageOptions {
@@ -23,20 +23,12 @@ export function loadMessages(
     parameters.set("before_id", String(options.beforeId));
   }
   if (options.afterId !== undefined) {
-    // Polling sends the newest ID already in React state as after_id, so the
-    // REST endpoint returns only messages created after that cursor.
+    // Reconnect catch-up sends the newest ID already in React state as
+    // after_id, returning only messages missed while the socket was offline.
     parameters.set("after_id", String(options.afterId));
   }
   return apiRequest<MessagePage>(
     `/groups/${groupId}/messages?${parameters.toString()}`,
     { signal: options.signal },
   );
-}
-
-
-export function sendMessage(groupId: number, content: string): Promise<Message> {
-  return apiRequest<Message>(`/groups/${groupId}/messages`, {
-    method: "POST",
-    body: { content },
-  });
 }

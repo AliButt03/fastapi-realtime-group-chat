@@ -43,11 +43,11 @@ export function AuthPanel({
   return (
     <section className="auth-view" aria-labelledby="auth-title">
       <div className="intro-card">
-        <p className="eyebrow">Phase 2 · REST polling</p>
-        <h2 id="auth-title">A focused REST chat client.</h2>
+        <p className="eyebrow">Phase 3 · WebSocket realtime</p>
+        <h2 id="auth-title">Realtime group chat with a REST foundation.</h2>
         <p>
           Create an account, join a group, and exchange messages through the
-          FastAPI REST API. Open chats check for new messages every ten seconds.
+          FastAPI REST API and receive live updates through native WebSockets.
         </p>
       </div>
 

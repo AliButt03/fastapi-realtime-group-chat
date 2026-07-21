@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { AuthPanel } from "./AuthPanel";
 import { ChatPanel } from "./ChatPanel";
 import { GroupSidebar } from "./GroupSidebar";
-import { useMessagePolling } from "@/hooks/useMessagePolling";
+import { useGroupWebSocket } from "@/hooks/useGroupWebSocket";
 import { ApiError } from "@/lib/api";
 import {
   consumeGoogleLoginFragment,
@@ -22,7 +22,8 @@ import {
   joinGroup,
   listGroups,
 } from "@/lib/groups";
-import { loadMessages, sendMessage } from "@/lib/messages";
+import { mergeMessagesById } from "@/lib/messageState";
+import { loadMessages } from "@/lib/messages";
 import type {
   Group,
   GroupListItem,
@@ -55,14 +56,19 @@ export function ChatApp() {
   function reportError(error: unknown): void {
     const text = error instanceof ApiError
       ? error.message
-      : "An unexpected error occurred.";
+      : error instanceof Error
+        ? error.message
+        : "An unexpected error occurred.";
     setStatus({ text, error: true });
   }
 
-  // Opening a group enables the hook. Its response is already deduplicated,
-  // so replacing this state causes ChatPanel to render only genuinely new
-  // messages. Clearing the group on logout triggers the hook's abort cleanup.
-  useMessagePolling({
+  // REST supplies existing history before activeGroup is set. From that point,
+  // this hook owns the authenticated live channel; clearing activeGroup on
+  // logout or switching IDs closes the previous room connection.
+  const {
+    connectionStatus,
+    sendMessage: sendRealtimeMessage,
+  } = useGroupWebSocket({
     groupId: activeGroup?.id ?? null,
     enabled: user !== null && activeGroup !== null,
     messages,
@@ -186,7 +192,12 @@ export function ChatApp() {
     if (!activeGroup) return;
     await perform(async () => {
       const page = await loadMessages(activeGroup.id);
-      setMessages(page.items);
+      // A WebSocket event may arrive while REST reload is in flight. Merging
+      // instead of replacing prevents that committed live message from being
+      // lost when the REST response reaches React state afterward.
+      setMessages((currentMessages) => (
+        mergeMessagesById(page.items, currentMessages)
+      ));
       setHasOlderMessages(page.has_more);
     });
   }
@@ -197,23 +208,19 @@ export function ChatApp() {
       const page = await loadMessages(activeGroup.id, {
         beforeId: messages[0].id,
       });
-      // Older results are prepended. ID deduplication protects the UI if the
-      // same cursor is requested twice because of a repeated user action.
-      setMessages((currentMessages) => {
-        const knownIds = new Set(currentMessages.map((message) => message.id));
-        const olderMessages = page.items.filter((message) => !knownIds.has(message.id));
-        return [...olderMessages, ...currentMessages];
-      });
+      setMessages((currentMessages) => (
+        mergeMessagesById(page.items, currentMessages)
+      ));
       setHasOlderMessages(page.has_more);
     });
   }
 
   async function handleSendMessage(content: string): Promise<boolean> {
     if (!activeGroup) return false;
-    return perform(async () => {
-      const created = await sendMessage(activeGroup.id, content);
-      setMessages((currentMessages) => [...currentMessages, created]);
-    });
+    // The form is cleared only after the event enters an authenticated socket.
+    // React appends nothing optimistically; message.created arrives only after
+    // MessageService commits the row in PostgreSQL.
+    return sendRealtimeMessage(content);
   }
 
   if (restoringSession) {
@@ -224,7 +231,7 @@ export function ChatApp() {
     <>
       <header className="site-header">
         <div>
-          <p className="eyebrow">Phase 2 · REST polling</p>
+          <p className="eyebrow">Phase 3 · WebSocket realtime</p>
           <h1>FastAPI Group Chat</h1>
         </div>
         {user && (
@@ -275,6 +282,7 @@ export function ChatApp() {
               currentUserId={user.id}
               hasOlderMessages={hasOlderMessages}
               busy={busy}
+              connectionStatus={connectionStatus}
               onLoadOlder={handleLoadOlder}
               onReload={handleReloadMessages}
               onSend={handleSendMessage}

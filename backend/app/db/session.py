@@ -1,4 +1,4 @@
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
@@ -15,6 +15,13 @@ SessionLocal = sessionmaker(
     autoflush=False,
     expire_on_commit=False,
 )
+SessionFactory = Callable[[], Session]
+
+
+def get_session_factory() -> SessionFactory:
+    """Provide a factory so long-lived transports can open short sessions."""
+
+    return SessionLocal
 
 
 def get_db() -> Generator[Session, None, None]:

@@ -41,7 +41,7 @@ os.environ["DATABASE_URL"] = test_database_url
 os.environ["ENVIRONMENT"] = "testing"
 get_settings.cache_clear()
 
-from backend.app.db.session import get_db  # noqa: E402
+from backend.app.db.session import get_db, get_session_factory  # noqa: E402
 from backend.app.main import create_app  # noqa: E402
 
 
@@ -73,7 +73,18 @@ def application(db_session: Session) -> Generator[FastAPI, None, None]:
     def override_get_db() -> Generator[Session, None, None]:
         yield db_session
 
+    def override_session_factory():  # type: ignore[no-untyped-def]
+        def create_test_session() -> Session:
+            return Session(
+                bind=db_session.connection(),
+                join_transaction_mode="create_savepoint",
+                expire_on_commit=False,
+            )
+
+        return create_test_session
+
     app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[get_session_factory] = override_session_factory
     app.dependency_overrides[get_settings] = lambda: settings
     try:
         yield app

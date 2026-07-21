@@ -9,7 +9,7 @@
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test tests/polling.test.ts"
+    "test": "tsx --test tests/websocket.test.ts"
   },
   "type": "module",
   "dependencies": {

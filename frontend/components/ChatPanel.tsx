@@ -1,6 +1,7 @@
 import type { FormEvent } from "react";
 
 import type { Group, Message } from "@/lib/types";
+import type { ConnectionStatus } from "@/lib/websocket";
 
 
 interface ChatPanelProps {
@@ -9,6 +10,7 @@ interface ChatPanelProps {
   currentUserId: number;
   hasOlderMessages: boolean;
   busy: boolean;
+  connectionStatus: ConnectionStatus;
   onLoadOlder: () => Promise<void>;
   onReload: () => Promise<void>;
   onSend: (content: string) => Promise<boolean>;
@@ -21,6 +23,7 @@ export function ChatPanel({
   currentUserId,
   hasOlderMessages,
   busy,
+  connectionStatus,
   onLoadOlder,
   onReload,
   onSend,
@@ -39,6 +42,7 @@ export function ChatPanel({
         <div>
           <p className="eyebrow">Current conversation</p>
           <h2>{group?.name ?? "Choose a group"}</h2>
+          {group && <p className="eyebrow">Realtime: {connectionStatus}</p>}
         </div>
         <button
           className="button button-secondary"
@@ -104,7 +108,11 @@ export function ChatPanel({
               placeholder="Write a message…"
               required
             />
-            <button className="button button-primary" type="submit" disabled={busy}>
+            <button
+              className="button button-primary"
+              type="submit"
+              disabled={busy || connectionStatus !== "connected"}
+            >
               Send
             </button>
           </form>
