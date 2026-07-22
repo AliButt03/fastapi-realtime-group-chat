@@ -19,6 +19,13 @@ def test_settings_accept_explicit_test_configuration() -> None:
         ),
         frontend_base_url="http://testfrontend",
         cors_origins=["http://testfrontend"],
+        celery_broker_url="redis://localhost:6379/15",
+        gemini_api_key="test-gemini-api-key",
+        gemini_model="test-gemini-model",
+        summary_schedule_hour_utc=0,
+        summary_schedule_minute_utc=5,
+        summary_max_messages=1000,
+        summary_max_prompt_characters=100000,
     )
 
     assert settings.environment == "testing"
@@ -49,9 +56,17 @@ def test_settings_read_the_runtime_environment(monkeypatch) -> None:
     )
     monkeypatch.setenv("FRONTEND_BASE_URL", "http://testfrontend")
     monkeypatch.setenv("CORS_ORIGINS", '["http://testfrontend"]')
+    monkeypatch.setenv("CELERY_BROKER_URL", "redis://localhost:6379/15")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-api-key")
+    monkeypatch.setenv("GEMINI_MODEL", "test-gemini-model")
+    monkeypatch.setenv("SUMMARY_SCHEDULE_HOUR_UTC", "0")
+    monkeypatch.setenv("SUMMARY_SCHEDULE_MINUTE_UTC", "5")
+    monkeypatch.setenv("SUMMARY_MAX_MESSAGES", "1000")
+    monkeypatch.setenv("SUMMARY_MAX_PROMPT_CHARACTERS", "100000")
 
     settings = Settings(_env_file=None)
 
     assert settings.database_url == database_url
     assert settings.environment == "development"
     assert str(settings.frontend_base_url).rstrip("/") == "http://testfrontend"
+    assert settings.gemini_model == "test-gemini-model"

@@ -29,6 +29,13 @@ os.environ.setdefault(
 )
 os.environ.setdefault("FRONTEND_BASE_URL", "http://testfrontend")
 os.environ.setdefault("CORS_ORIGINS", '["http://testfrontend"]')
+os.environ.setdefault("CELERY_BROKER_URL", "redis://localhost:6379/15")
+os.environ.setdefault("GEMINI_API_KEY", "test-gemini-api-key")
+os.environ.setdefault("GEMINI_MODEL", "test-gemini-model")
+os.environ.setdefault("SUMMARY_SCHEDULE_HOUR_UTC", "0")
+os.environ.setdefault("SUMMARY_SCHEDULE_MINUTE_UTC", "5")
+os.environ.setdefault("SUMMARY_MAX_MESSAGES", "1000")
+os.environ.setdefault("SUMMARY_MAX_PROMPT_CHARACTERS", "100000")
 
 # The test process supplies these required values through `.env` and the
 # environment defaults above, which Pylance cannot infer statically.

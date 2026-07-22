@@ -34,3 +34,4 @@ Thumbs.db
 # Local logs and runtime files
 *.log
 *.pid
+celerybeat-schedule*

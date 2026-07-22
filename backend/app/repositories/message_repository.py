@@ -1,7 +1,10 @@
-from sqlalchemy import Select, select
+from datetime import datetime
+
+from sqlalchemy import Select, distinct, select
 from sqlalchemy.orm import Session
 
 from ..models.message import Message
+from ..models.user import User
 
 
 class MessageRepository:
@@ -24,6 +27,71 @@ class MessageRepository:
         self.session.add(message)
         self.session.flush()
         return message
+
+    def add_system_message(
+        self,
+        *,
+        group_id: int,
+        content: str,
+        idempotency_key: str,
+    ) -> Message:
+        message = Message(
+            group_id=group_id,
+            sender_id=None,
+            content=content,
+            message_type="system",
+            idempotency_key=idempotency_key,
+        )
+        self.session.add(message)
+        self.session.flush()
+        return message
+
+    def get_by_idempotency_key(self, idempotency_key: str) -> Message | None:
+        statement = select(Message).where(
+            Message.idempotency_key == idempotency_key
+        )
+        return self.session.scalar(statement)
+
+    def list_active_group_ids(
+        self,
+        *,
+        window_start: datetime,
+        window_end: datetime,
+    ) -> list[int]:
+        statement = (
+            select(distinct(Message.group_id))
+            .where(
+                Message.created_at >= window_start,
+                Message.created_at < window_end,
+                Message.message_type == "user",
+            )
+            .order_by(Message.group_id)
+        )
+        return list(self.session.scalars(statement).all())
+
+    def list_user_messages_for_window(
+        self,
+        *,
+        group_id: int,
+        window_start: datetime,
+        window_end: datetime,
+        limit: int,
+    ) -> tuple[list[tuple[Message, str | None]], bool]:
+        statement = (
+            select(Message, User.full_name)
+            .outerjoin(User, User.id == Message.sender_id)
+            .where(
+                Message.group_id == group_id,
+                Message.created_at >= window_start,
+                Message.created_at < window_end,
+                Message.message_type == "user",
+            )
+            .order_by(Message.created_at.asc(), Message.id.asc())
+            .limit(limit + 1)
+        )
+        rows = list(self.session.execute(statement).all())
+        has_more = len(rows) > limit
+        return rows[:limit], has_more
 
     def list_for_group(
         self,
