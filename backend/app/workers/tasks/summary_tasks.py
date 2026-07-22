@@ -1,80 +1,54 @@
-from collections.abc import Callable
-
-from celery import Task
 from sqlalchemy.exc import OperationalError
 
 from ...core.celery_app import celery_app
-from ...core.config import Settings, get_settings
-from ...db.session import SessionFactory, SessionLocal
-from ...services.gemini_service import GeminiService, TemporaryGeminiError
-from ...services.summary_service import SummaryService, SummaryWindow
-
-
-GeminiServiceFactory = Callable[[Settings], GeminiService]
-
-
-def execute_group_summary(
-    *,
-    group_id: int,
-    window_start_iso: str,
-    window_end_iso: str,
-    settings: Settings,
-    session_factory: SessionFactory,
-    gemini_factory: GeminiServiceFactory = GeminiService,
-) -> int | None:
-    window = SummaryWindow.from_iso(window_start_iso, window_end_iso)
-
-    # Fetch and serialize the transcript in a short database session, then
-    # release that connection before the slower external Gemini request.
-    with session_factory() as session:
-        prepared = SummaryService(session).prepare_summary(
-            group_id=group_id,
-            window=window,
-            max_messages=settings.summary_max_messages,
-            max_prompt_characters=settings.summary_max_prompt_characters,
-        )
-    if prepared is None:
-        return None
-
-    gemini = gemini_factory(settings)
-    try:
-        summary_text = gemini.generate_summary(prepared.prompt)
-    finally:
-        gemini.close()
-
-    # PostgreSQL is the permanent source of truth. A new session rechecks the
-    # idempotency key and atomically commits the null-sender system message.
-    with session_factory() as session:
-        message = SummaryService(session).save_summary(
-            prepared=prepared,
-            summary_text=summary_text,
-        )
-        return message.id
+from ...db.session import SessionLocal
+from ...services.summary_workflow_service import (
+    InvalidSummaryRunStateError,
+    SummaryWorkflowService,
+)
+from ...services.summary_service import InvalidSummaryOutputError
 
 
 @celery_app.task(
-    bind=True,
-    base=Task,
-    name="chat-summary-generate",
-    ignore_result=True,
-    autoretry_for=(TemporaryGeminiError, OperationalError),
-    max_retries=5,
+    name="chat-summary-prepare",
+    queue="summary_queue",
+    ignore_result=False,
+    autoretry_for=(OperationalError,),
     retry_backoff=True,
-    retry_backoff_max=600,
+    retry_backoff_max=300,
     retry_jitter=True,
+    max_retries=5,
 )
-def generate_group_summary(
-    self: Task,
-    *,
-    group_id: int,
-    window_start_iso: str,
-    window_end_iso: str,
-) -> int | None:
-    del self
-    return execute_group_summary(
-        group_id=group_id,
-        window_start_iso=window_start_iso,
-        window_end_iso=window_end_iso,
-        settings=get_settings(),
-        session_factory=SessionLocal,
-    )
+def prepare_summary_run(run_id: int) -> int:
+    # This first child task validates permanent workflow state. Returning only
+    # the run ID lets the next chain step work without a transcript in Redis.
+    with SessionLocal() as session:
+        run = SummaryWorkflowService(session).prepare_run(run_id)
+        if run.status == "failed":
+            raise InvalidSummaryRunStateError(
+                run.error_message or "Summary preparation failed"
+            )
+    return run_id
+
+
+@celery_app.task(
+    name="chat-summary-persist",
+    queue="summary_queue",
+    ignore_result=False,
+    autoretry_for=(OperationalError,),
+    retry_backoff=True,
+    retry_backoff_max=300,
+    retry_jitter=True,
+    max_retries=5,
+)
+def persist_summary_message(run_id: int) -> int:
+    # Gemini output was committed to summary_runs by the AI worker. This DB
+    # worker converts it into the idempotent permanent system message.
+    try:
+        with SessionLocal() as session:
+            SummaryWorkflowService(session).save_message(run_id)
+    except (InvalidSummaryOutputError, InvalidSummaryRunStateError) as error:
+        with SessionLocal() as session:
+            SummaryWorkflowService(session).mark_failed(run_id, error)
+        raise
+    return run_id

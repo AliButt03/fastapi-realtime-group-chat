@@ -34,12 +34,19 @@ class Settings(BaseSettings):
     cors_origins: list[AnyHttpUrl] = Field(min_length=1)
 
     celery_broker_url: str = Field(min_length=1)
+    celery_result_backend: str = Field(min_length=1)
+    celery_result_expires_seconds: int = Field(gt=0)
+    redis_notification_channel: str = Field(min_length=1)
     gemini_api_key: str = Field(min_length=1)
     gemini_model: str = Field(min_length=1)
     summary_schedule_hour_utc: int = Field(ge=0, le=23)
     summary_schedule_minute_utc: int = Field(ge=0, le=59)
     summary_max_messages: int = Field(gt=0, le=10_000)
     summary_max_prompt_characters: int = Field(ge=1_000, le=1_000_000)
+    scheduler_worker_concurrency: int = Field(gt=0)
+    summary_worker_concurrency: int = Field(gt=0)
+    ai_worker_concurrency: int = Field(gt=0)
+    notification_worker_concurrency: int = Field(gt=0)
 
     @model_validator(mode="after")
     def reject_example_secret_in_production(self) -> "Settings":

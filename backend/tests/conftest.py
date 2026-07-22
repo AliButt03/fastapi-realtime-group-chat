@@ -30,12 +30,19 @@ os.environ.setdefault(
 os.environ.setdefault("FRONTEND_BASE_URL", "http://testfrontend")
 os.environ.setdefault("CORS_ORIGINS", '["http://testfrontend"]')
 os.environ.setdefault("CELERY_BROKER_URL", "redis://localhost:6379/15")
+os.environ.setdefault("CELERY_RESULT_BACKEND", "redis://localhost:6379/14")
+os.environ.setdefault("CELERY_RESULT_EXPIRES_SECONDS", "86400")
+os.environ.setdefault("REDIS_NOTIFICATION_CHANNEL", "test:system-messages")
 os.environ.setdefault("GEMINI_API_KEY", "test-gemini-api-key")
 os.environ.setdefault("GEMINI_MODEL", "test-gemini-model")
 os.environ.setdefault("SUMMARY_SCHEDULE_HOUR_UTC", "0")
 os.environ.setdefault("SUMMARY_SCHEDULE_MINUTE_UTC", "5")
 os.environ.setdefault("SUMMARY_MAX_MESSAGES", "1000")
 os.environ.setdefault("SUMMARY_MAX_PROMPT_CHARACTERS", "100000")
+os.environ.setdefault("SCHEDULER_WORKER_CONCURRENCY", "1")
+os.environ.setdefault("SUMMARY_WORKER_CONCURRENCY", "1")
+os.environ.setdefault("AI_WORKER_CONCURRENCY", "1")
+os.environ.setdefault("NOTIFICATION_WORKER_CONCURRENCY", "1")
 
 # The test process supplies these required values through `.env` and the
 # environment defaults above, which Pylance cannot infer statically.

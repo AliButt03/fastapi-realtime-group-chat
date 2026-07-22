@@ -5,9 +5,13 @@
 - Keep transport, business rules, and persistence concerns in route, service, and repository layers.
 - Use Celery instead of BullMQ and add Redis only when the Celery phase begins.
 - Use FastAPI WebSockets instead of Socket.IO. Do not use SSE.
-- Keep the frontend separate and use modular HTML, CSS, and vanilla JavaScript only.
+- Keep the frontend separate and use the existing modular Next.js, React, and TypeScript architecture. Do not add unnecessary UI, state-management, polling, or WebSocket libraries.
 - Do not create future-phase files or the complete final directory tree early.
-- Add the frontend only at the Phase 1 REST frontend checkpoint.
+- Preserve completed REST, polling, WebSocket, authentication, group, message, and frontend behavior unless the active feature explicitly requires a change.
+- Use Redis as the Celery broker, as a temporary result backend only when Celery chords require it, and as Pub/Sub only for committed system-summary notifications.
+- Keep PostgreSQL as the permanent source of truth for business data, workflow state, generated summaries, and final messages.
+- Route distributed summary work through `scheduler_queue`, `summary_queue`, `ai_queue`, and `notification_queue` with independently configurable workers.
+- Pass only IDs and small metadata through Celery and Redis; never pass chat transcripts or generated summaries through Redis.
 - Prefer clear names and small functions. Comment only non-obvious flow, ownership, ACL, or security decisions.
 - Validate input, enforce database constraints, and keep authentication separate from authorization.
 - Add PostgreSQL-backed tests for database behavior and mock external services.

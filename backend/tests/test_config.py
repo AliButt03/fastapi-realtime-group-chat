@@ -20,12 +20,19 @@ def test_settings_accept_explicit_test_configuration() -> None:
         frontend_base_url="http://testfrontend",
         cors_origins=["http://testfrontend"],
         celery_broker_url="redis://localhost:6379/15",
+        celery_result_backend="redis://localhost:6379/14",
+        celery_result_expires_seconds=86400,
+        redis_notification_channel="test:system-messages",
         gemini_api_key="test-gemini-api-key",
         gemini_model="test-gemini-model",
         summary_schedule_hour_utc=0,
         summary_schedule_minute_utc=5,
         summary_max_messages=1000,
         summary_max_prompt_characters=100000,
+        scheduler_worker_concurrency=1,
+        summary_worker_concurrency=1,
+        ai_worker_concurrency=1,
+        notification_worker_concurrency=1,
     )
 
     assert settings.environment == "testing"
@@ -57,12 +64,19 @@ def test_settings_read_the_runtime_environment(monkeypatch) -> None:
     monkeypatch.setenv("FRONTEND_BASE_URL", "http://testfrontend")
     monkeypatch.setenv("CORS_ORIGINS", '["http://testfrontend"]')
     monkeypatch.setenv("CELERY_BROKER_URL", "redis://localhost:6379/15")
+    monkeypatch.setenv("CELERY_RESULT_BACKEND", "redis://localhost:6379/14")
+    monkeypatch.setenv("CELERY_RESULT_EXPIRES_SECONDS", "86400")
+    monkeypatch.setenv("REDIS_NOTIFICATION_CHANNEL", "test:system-messages")
     monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-api-key")
     monkeypatch.setenv("GEMINI_MODEL", "test-gemini-model")
     monkeypatch.setenv("SUMMARY_SCHEDULE_HOUR_UTC", "0")
     monkeypatch.setenv("SUMMARY_SCHEDULE_MINUTE_UTC", "5")
     monkeypatch.setenv("SUMMARY_MAX_MESSAGES", "1000")
     monkeypatch.setenv("SUMMARY_MAX_PROMPT_CHARACTERS", "100000")
+    monkeypatch.setenv("SCHEDULER_WORKER_CONCURRENCY", "1")
+    monkeypatch.setenv("SUMMARY_WORKER_CONCURRENCY", "1")
+    monkeypatch.setenv("AI_WORKER_CONCURRENCY", "1")
+    monkeypatch.setenv("NOTIFICATION_WORKER_CONCURRENCY", "1")
 
     settings = Settings(_env_file=None)
 

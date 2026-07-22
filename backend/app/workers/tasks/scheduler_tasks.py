@@ -1,8 +1,10 @@
+import logging
 import random
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
-from celery import Task
+from celery import Task, chain, chord
+from celery.canvas import Signature
 from kombu.exceptions import OperationalError as BrokerOperationalError
 from sqlalchemy.exc import OperationalError as DatabaseOperationalError
 
@@ -10,10 +12,14 @@ from ...core.celery_app import celery_app
 from ...core.config import Settings, get_settings
 from ...db.session import SessionFactory, SessionLocal
 from ...services.summary_service import SummaryService, SummaryWindow
-from .summary_tasks import generate_group_summary
+from ...services.summary_workflow_service import SummaryWorkflowService
+from .ai_tasks import generate_summary_ai
+from .notification_tasks import publish_summary_notification
+from .summary_tasks import persist_summary_message, prepare_summary_run
 
 
-SummaryEnqueuer = Callable[[int, str, str], None]
+logger = logging.getLogger(__name__)
+WorkflowDispatcher = Callable[[list[int]], None]
 
 
 def latest_summary_window(now: datetime, settings: Settings) -> SummaryWindow:
@@ -31,28 +37,58 @@ def latest_summary_window(now: datetime, settings: Settings) -> SummaryWindow:
     return SummaryWindow(start=window_end - timedelta(days=1), end=window_end)
 
 
-def enqueue_active_group_summaries(
+def create_summary_runs(
     *,
     window: SummaryWindow,
     session_factory: SessionFactory,
-    enqueue: SummaryEnqueuer,
-) -> int:
-    # The scheduler only discovers work. It passes small identifiers and fixed
-    # timestamps to Celery rather than placing chat transcripts in Redis.
+) -> list[int]:
     with session_factory() as session:
         group_ids = SummaryService(session).list_active_group_ids(window)
+        return SummaryWorkflowService(session).create_runs(group_ids, window)
 
-    start_iso = window.start.isoformat()
-    end_iso = window.end.isoformat()
-    for group_id in group_ids:
-        enqueue(group_id, start_iso, end_iso)
-    return len(group_ids)
+
+def group_summary_chain(run_id: int) -> Signature:
+    # This chain is the Celery equivalent of one BullMQ child flow. Every step
+    # is routed to an isolated worker pool and passes only the PostgreSQL run ID.
+    return chain(
+        prepare_summary_run.s(run_id),
+        generate_summary_ai.s(),
+        persist_summary_message.s(),
+        publish_summary_notification.s(),
+    )
+
+
+def dispatch_summary_chord(run_ids: list[int]) -> None:
+    if not run_ids:
+        return
+    header = [group_summary_chain(run_id) for run_id in run_ids]
+    # The chord is the parent flow. Redis DB 1 tracks child completion only;
+    # PostgreSQL holds all durable workflow and business state.
+    chord(header)(finalize_daily_workflow.s())
+
+
+@celery_app.task(
+    name="chat-summary-finalize",
+    queue="scheduler_queue",
+    ignore_result=True,
+)
+def finalize_daily_workflow(run_ids: list[int]) -> int:
+    with SessionLocal() as session:
+        runs = SummaryWorkflowService(session).runs.list_by_ids(run_ids)
+        completed = sum(run.status == "notified" for run in runs)
+    logger.info(
+        "Distributed summary workflow completed: %s/%s notifications published",
+        completed,
+        len(run_ids),
+    )
+    return completed
 
 
 @celery_app.task(
     bind=True,
     base=Task,
     name="chat-summary-scheduler",
+    queue="scheduler_queue",
     ignore_result=True,
     max_retries=5,
 )
@@ -68,29 +104,13 @@ def schedule_daily_summaries(
         if parsed_end.tzinfo is None:
             raise ValueError("Scheduler window end must be timezone-aware")
         window_end = parsed_end.astimezone(UTC)
-        window = SummaryWindow(
-            start=window_end - timedelta(days=1),
-            end=window_end,
-        )
-
-    def enqueue(group_id: int, start: str, end: str) -> None:
-        generate_group_summary.apply_async(
-            kwargs={
-                "group_id": group_id,
-                "window_start_iso": start,
-                "window_end_iso": end,
-            }
-        )
+        window = SummaryWindow(start=window_end - timedelta(days=1), end=window_end)
 
     try:
-        return enqueue_active_group_summaries(
-            window=window,
-            session_factory=SessionLocal,
-            enqueue=enqueue,
-        )
+        run_ids = create_summary_runs(window=window, session_factory=SessionLocal)
+        dispatch_summary_chord(run_ids)
+        return len(run_ids)
     except (DatabaseOperationalError, BrokerOperationalError) as error:
-        # Retrying keeps the original window boundary. If some groups were
-        # already enqueued, the database idempotency key absorbs duplicates.
         countdown = min(2 ** self.request.retries, 300) + random.uniform(0, 1)
         raise self.retry(
             exc=error,

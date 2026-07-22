@@ -52,6 +52,13 @@ class MessageRepository:
         )
         return self.session.scalar(statement)
 
+    def get_by_id_and_group(self, *, message_id: int, group_id: int) -> Message | None:
+        statement = select(Message).where(
+            Message.id == message_id,
+            Message.group_id == group_id,
+        )
+        return self.session.scalar(statement)
+
     def list_active_group_ids(
         self,
         *,

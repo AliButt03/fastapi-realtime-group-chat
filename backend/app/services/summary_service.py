@@ -153,27 +153,42 @@ class SummaryService:
         prepared: PreparedSummary,
         summary_text: str,
     ) -> Message:
+        return self.save_summary_text(
+            group_id=prepared.group_id,
+            window=prepared.window,
+            idempotency_key=prepared.idempotency_key,
+            summary_text=summary_text,
+        )
+
+    def save_summary_text(
+        self,
+        *,
+        group_id: int,
+        window: SummaryWindow,
+        idempotency_key: str,
+        summary_text: str,
+    ) -> Message:
         normalized = summary_text.strip()
         if not normalized:
             raise InvalidSummaryOutputError("Summary text cannot be blank")
 
         window_label = (
-            f"Daily summary ({prepared.window.start.astimezone(UTC).isoformat()} "
-            f"to {prepared.window.end.astimezone(UTC).isoformat()})"
+            f"Daily summary ({window.start.astimezone(UTC).isoformat()} "
+            f"to {window.end.astimezone(UTC).isoformat()})"
         )
         content = f"{window_label}\n\n{normalized}"
         if len(content) > 4_000:
             raise InvalidSummaryOutputError("Summary exceeds the message length limit")
 
-        existing = self.messages.get_by_idempotency_key(prepared.idempotency_key)
+        existing = self.messages.get_by_idempotency_key(idempotency_key)
         if existing is not None:
             return existing
 
         try:
             message = self.messages.add_system_message(
-                group_id=prepared.group_id,
+                group_id=group_id,
                 content=content,
-                idempotency_key=prepared.idempotency_key,
+                idempotency_key=idempotency_key,
             )
             self.session.commit()
             self.session.refresh(message)
@@ -183,7 +198,7 @@ class SummaryService:
             # Roll back this transaction and return the already committed result.
             self.session.rollback()
             concurrent = self.messages.get_by_idempotency_key(
-                prepared.idempotency_key
+                idempotency_key
             )
             if concurrent is not None:
                 return concurrent

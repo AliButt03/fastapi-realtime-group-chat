@@ -13,6 +13,17 @@ services:
       timeout: 5s
       retries: 10
 
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
   api:
     build:
       context: .
@@ -26,6 +37,8 @@ services:
       - ./backend:/app
     depends_on:
       postgres:
+        condition: service_healthy
+      redis:
         condition: service_healthy
 
   frontend:
@@ -42,22 +55,68 @@ services:
     depends_on:
       - api
 
-  redis:
-    image: redis:7-alpine
-    command: ["redis-server", "--appendonly", "yes"]
-    volumes:
-      - redis_data:/data
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-
-  celery_worker:
+  scheduler_worker:
     build:
       context: .
       dockerfile: backend/Dockerfile
-    command: celery -A app.core.celery_app:celery_app worker --loglevel=INFO
+    command: >-
+      celery -A app.core.celery_app:celery_app worker --loglevel=INFO
+      --queues=scheduler_queue
+      --concurrency=${SCHEDULER_WORKER_CONCURRENCY}
+    env_file:
+      - .env
+    volumes:
+      - ./backend:/app
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  summary_worker:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    command: >-
+      celery -A app.core.celery_app:celery_app worker --loglevel=INFO
+      --queues=summary_queue
+      --concurrency=${SUMMARY_WORKER_CONCURRENCY}
+    env_file:
+      - .env
+    volumes:
+      - ./backend:/app
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  ai_worker:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    command: >-
+      celery -A app.core.celery_app:celery_app worker --loglevel=INFO
+      --queues=ai_queue
+      --concurrency=${AI_WORKER_CONCURRENCY}
+    env_file:
+      - .env
+    volumes:
+      - ./backend:/app
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  notification_worker:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    command: >-
+      celery -A app.core.celery_app:celery_app worker --loglevel=INFO
+      --queues=notification_queue
+      --concurrency=${NOTIFICATION_WORKER_CONCURRENCY}
     env_file:
       - .env
     volumes:
@@ -72,7 +131,9 @@ services:
     build:
       context: .
       dockerfile: backend/Dockerfile
-    command: celery -A app.core.celery_app:celery_app beat --loglevel=INFO --schedule=/tmp/celerybeat-schedule
+    command: >-
+      celery -A app.core.celery_app:celery_app beat --loglevel=INFO
+      --schedule=/tmp/celerybeat-schedule
     env_file:
       - .env
     volumes:
