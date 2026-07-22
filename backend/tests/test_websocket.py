@@ -124,6 +124,83 @@ def test_two_members_receive_same_group_broadcast(application: FastAPI) -> None:
             assert owner_event["type"] == "message.created"
 
 
+def test_typing_events_use_authenticated_identity_and_clear_on_disconnect(
+    application: FastAPI,
+) -> None:
+    with TestClient(application) as client:
+        owner_token, owner_id = register_and_authenticate(
+            client,
+            "typing-owner@example.com",
+        )
+        member_token, _ = register_and_authenticate(
+            client,
+            "typing-member@example.com",
+        )
+        group_id = create_group(client, owner_token, "Typing Group")
+        assert client.post(
+            f"/api/v1/groups/{group_id}/join",
+            headers=bearer(member_token),
+        ).status_code == 200
+
+        path = f"/api/v1/ws/groups/{group_id}"
+        with client.websocket_connect(path) as member_socket:
+            authenticate_socket(member_socket, member_token)
+            with client.websocket_connect(path) as owner_socket:
+                authenticate_socket(owner_socket, owner_token)
+                owner_socket.send_json({"type": "typing.start"})
+                assert member_socket.receive_json() == {
+                    "type": "typing.changed",
+                    "group_id": group_id,
+                    "user_id": owner_id,
+                    "full_name": "WebSocket Test User",
+                    "is_typing": True,
+                }
+
+            # Leaving the socket while typing broadcasts cleanup so another
+            # member does not retain a permanently stale indicator.
+            assert member_socket.receive_json() == {
+                "type": "typing.changed",
+                "group_id": group_id,
+                "user_id": owner_id,
+                "full_name": "WebSocket Test User",
+                "is_typing": False,
+            }
+
+
+def test_sending_message_clears_typing_before_message_broadcast(
+    application: FastAPI,
+) -> None:
+    with TestClient(application) as client:
+        owner_token, _ = register_and_authenticate(
+            client,
+            "typing-send-owner@example.com",
+        )
+        member_token, _ = register_and_authenticate(
+            client,
+            "typing-send-member@example.com",
+        )
+        group_id = create_group(client, owner_token, "Typing Send Group")
+        assert client.post(
+            f"/api/v1/groups/{group_id}/join",
+            headers=bearer(member_token),
+        ).status_code == 200
+
+        path = f"/api/v1/ws/groups/{group_id}"
+        with (
+            client.websocket_connect(path) as owner_socket,
+            client.websocket_connect(path) as member_socket,
+        ):
+            authenticate_socket(owner_socket, owner_token)
+            authenticate_socket(member_socket, member_token)
+            owner_socket.send_json({"type": "typing.start"})
+            assert member_socket.receive_json()["is_typing"] is True
+
+            owner_socket.send_json({"type": "message.send", "content": "Done"})
+            assert member_socket.receive_json()["is_typing"] is False
+            assert member_socket.receive_json()["type"] == "message.created"
+            assert owner_socket.receive_json()["type"] == "message.created"
+
+
 @pytest.mark.parametrize(
     ("token_kind", "expected_code"),
     [
@@ -218,3 +295,29 @@ def test_connection_manager_isolates_group_rooms() -> None:
 
     assert first.events == [{"type": "message.created"}]
     assert second.events == []
+
+
+def test_connection_manager_can_exclude_typing_sender() -> None:
+    class RecordingSocket:
+        def __init__(self) -> None:
+            self.events: list[dict[str, object]] = []
+
+        async def send_json(self, event: dict[str, object]) -> None:
+            self.events.append(event)
+
+    manager = ConnectionManager()
+    sender = RecordingSocket()
+    receiver = RecordingSocket()
+    manager.join(7, cast(Any, sender))
+    manager.join(7, cast(Any, receiver))
+
+    asyncio.run(
+        manager.broadcast(
+            7,
+            {"type": "typing.changed"},
+            exclude=cast(Any, sender),
+        )
+    )
+
+    assert sender.events == []
+    assert receiver.events == [{"type": "typing.changed"}]

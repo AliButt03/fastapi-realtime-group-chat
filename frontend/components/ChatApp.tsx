@@ -68,9 +68,13 @@ export function ChatApp() {
   const {
     connectionStatus,
     sendMessage: sendRealtimeMessage,
+    typingUsers,
+    updateTyping,
+    stopTyping,
   } = useGroupWebSocket({
     groupId: activeGroup?.id ?? null,
     enabled: user !== null && activeGroup !== null,
+    currentUserId: user?.id ?? null,
     messages,
     onMessagesChange: setMessages,
     onError: reportError,
@@ -283,9 +287,12 @@ export function ChatApp() {
               hasOlderMessages={hasOlderMessages}
               busy={busy}
               connectionStatus={connectionStatus}
+              typingUsers={typingUsers}
               onLoadOlder={handleLoadOlder}
               onReload={handleReloadMessages}
               onSend={handleSendMessage}
+              onDraftChange={updateTyping}
+              onTypingStop={stopTyping}
             />
           </section>
         )}

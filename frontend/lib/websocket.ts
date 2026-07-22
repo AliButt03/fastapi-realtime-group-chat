@@ -25,9 +25,23 @@ export interface ChatErrorEvent {
   detail: string;
 }
 
+export interface TypingChangedEvent {
+  type: "typing.changed";
+  group_id: number;
+  user_id: number;
+  full_name: string;
+  is_typing: boolean;
+}
+
+export interface TypingUser {
+  userId: number;
+  fullName: string;
+}
+
 export type ServerEvent =
   | ConnectionAcceptedEvent
   | MessageCreatedEvent
+  | TypingChangedEvent
   | ChatErrorEvent;
 
 
@@ -65,6 +79,21 @@ export function parseServerEvent(rawData: unknown): ServerEvent | null {
     return { type: value.type, message: value.message };
   }
   if (
+    value.type === "typing.changed"
+    && typeof value.group_id === "number"
+    && typeof value.user_id === "number"
+    && typeof value.full_name === "string"
+    && typeof value.is_typing === "boolean"
+  ) {
+    return {
+      type: value.type,
+      group_id: value.group_id,
+      user_id: value.user_id,
+      full_name: value.full_name,
+      is_typing: value.is_typing,
+    };
+  }
+  if (
     value.type === "chat.error"
     && typeof value.code === "string"
     && typeof value.detail === "string"
@@ -89,4 +118,14 @@ export function createAuthenticationEvent(token: string): string {
 
 export function createMessageSendEvent(content: string): string {
   return JSON.stringify({ type: "message.send", content });
+}
+
+
+export function createTypingStartEvent(): string {
+  return JSON.stringify({ type: "typing.start" });
+}
+
+
+export function createTypingStopEvent(): string {
+  return JSON.stringify({ type: "typing.stop" });
 }

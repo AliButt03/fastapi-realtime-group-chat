@@ -17,6 +17,8 @@ const {
   buildGroupWebSocketUrl,
   createAuthenticationEvent,
   createMessageSendEvent,
+  createTypingStartEvent,
+  createTypingStopEvent,
   parseServerEvent,
 } = await import("../lib/websocket");
 
@@ -53,6 +55,16 @@ test("client message event follows the message.send contract", () => {
 });
 
 
+test("client typing events contain no user-controlled identity", () => {
+  assert.deepEqual(JSON.parse(createTypingStartEvent()), {
+    type: "typing.start",
+  });
+  assert.deepEqual(JSON.parse(createTypingStopEvent()), {
+    type: "typing.stop",
+  });
+});
+
+
 test("valid server events are parsed and malformed events are rejected", () => {
   assert.deepEqual(
     parseServerEvent(JSON.stringify({ type: "connection.accepted", group_id: 7 })),
@@ -61,6 +73,22 @@ test("valid server events are parsed and malformed events are rejected", () => {
   assert.deepEqual(
     parseServerEvent(JSON.stringify({ type: "message.created", message: message(4) })),
     { type: "message.created", message: message(4) },
+  );
+  assert.deepEqual(
+    parseServerEvent(JSON.stringify({
+      type: "typing.changed",
+      group_id: 7,
+      user_id: 2,
+      full_name: "Second User",
+      is_typing: true,
+    })),
+    {
+      type: "typing.changed",
+      group_id: 7,
+      user_id: 2,
+      full_name: "Second User",
+      is_typing: true,
+    },
   );
   assert.equal(parseServerEvent("not-json"), null);
   assert.equal(

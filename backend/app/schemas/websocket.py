@@ -18,6 +18,14 @@ class MessageSendEvent(MessageCreate, WebSocketEvent):
     type: Literal["message.send"]
 
 
+class TypingStartEvent(WebSocketEvent):
+    type: Literal["typing.start"]
+
+
+class TypingStopEvent(WebSocketEvent):
+    type: Literal["typing.stop"]
+
+
 class ConnectionAcceptedEvent(WebSocketEvent):
     type: Literal["connection.accepted"] = "connection.accepted"
     group_id: int
@@ -26,6 +34,14 @@ class ConnectionAcceptedEvent(WebSocketEvent):
 class MessageCreatedEvent(WebSocketEvent):
     type: Literal["message.created"] = "message.created"
     message: MessageRead
+
+
+class TypingChangedEvent(WebSocketEvent):
+    type: Literal["typing.changed"] = "typing.changed"
+    group_id: int
+    user_id: int
+    full_name: str
+    is_typing: bool
 
 
 class ChatErrorEvent(WebSocketEvent):

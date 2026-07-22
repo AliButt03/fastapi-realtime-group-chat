@@ -8,18 +8,25 @@ import {
   buildGroupWebSocketUrl,
   createAuthenticationEvent,
   createMessageSendEvent,
+  createTypingStartEvent,
+  createTypingStopEvent,
   parseServerEvent,
   type ConnectionStatus,
+  type TypingUser,
 } from "@/lib/websocket";
 
 
 const MAX_RECONNECT_ATTEMPTS = 5;
 const MAX_RECONNECT_DELAY_MS = 10_000;
+const TYPING_REFRESH_INTERVAL_MS = 1_000;
+const TYPING_STOP_DELAY_MS = 1_500;
+const REMOTE_TYPING_EXPIRY_MS = 3_000;
 
 
 interface UseGroupWebSocketOptions {
   groupId: number | null;
   enabled: boolean;
+  currentUserId: number | null;
   messages: readonly Message[];
   onMessagesChange: (messages: Message[]) => void;
   onError: (error: unknown) => void;
@@ -29,6 +36,9 @@ interface UseGroupWebSocketOptions {
 interface GroupWebSocketController {
   connectionStatus: ConnectionStatus;
   sendMessage: (content: string) => boolean;
+  typingUsers: TypingUser[];
+  updateTyping: (content: string) => void;
+  stopTyping: () => void;
 }
 
 
@@ -40,18 +50,26 @@ function isAbortError(error: unknown): boolean {
 export function useGroupWebSocket({
   groupId,
   enabled,
+  currentUserId,
   messages,
   onMessagesChange,
   onError,
 }: UseGroupWebSocketOptions): GroupWebSocketController {
   const [connectionStatus, setConnectionStatus] =
     useState<ConnectionStatus>("disconnected");
+  const [typingUsers, setTypingUsers] = useState<TypingUser[]>([]);
   const messagesRef = useRef(messages);
   const onMessagesChangeRef = useRef(onMessagesChange);
   const onErrorRef = useRef(onError);
   const socketRef = useRef<WebSocket | null>(null);
   const authenticatedRef = useRef(false);
   const runIdRef = useRef(0);
+  const localTypingRef = useRef(false);
+  const lastTypingRefreshRef = useRef(0);
+  const typingStopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const remoteTypingTimersRef = useRef(
+    new Map<number, ReturnType<typeof setTimeout>>(),
+  );
 
   useEffect(() => {
     messagesRef.current = messages;
@@ -76,9 +94,34 @@ export function useGroupWebSocket({
     let reconnectAttempts = 0;
     let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
     let catchUpController: AbortController | null = null;
+    const remoteTypingTimers = remoteTypingTimersRef.current;
 
     function isCurrentRun(): boolean {
       return !stopped && runIdRef.current === runId;
+    }
+
+    function removeRemoteTypingUser(userId: number): void {
+      const timer = remoteTypingTimers.get(userId);
+      if (timer !== undefined) clearTimeout(timer);
+      remoteTypingTimers.delete(userId);
+      setTypingUsers((current) => current.filter((user) => user.userId !== userId));
+    }
+
+    function refreshRemoteTypingUser(user: TypingUser): void {
+      const previousTimer = remoteTypingTimers.get(user.userId);
+      if (previousTimer !== undefined) clearTimeout(previousTimer);
+
+      setTypingUsers((current) => [
+        ...current.filter((item) => item.userId !== user.userId),
+        user,
+      ]);
+      // A lost typing.stop event must not leave a permanent indicator. Each
+      // typing.start refresh extends this short client-side safety timeout.
+      const timer = setTimeout(
+        () => removeRemoteTypingUser(user.userId),
+        REMOTE_TYPING_EXPIRY_MS,
+      );
+      remoteTypingTimers.set(user.userId, timer);
     }
 
     async function catchUpMissedMessages(): Promise<void> {
@@ -170,6 +213,24 @@ export function useGroupWebSocket({
           return;
         }
 
+        if (event.type === "typing.changed") {
+          if (
+            !authenticatedRef.current
+            || event.group_id !== activeGroupId
+            || event.user_id === currentUserId
+          ) return;
+
+          if (event.is_typing) {
+            refreshRemoteTypingUser({
+              userId: event.user_id,
+              fullName: event.full_name,
+            });
+          } else {
+            removeRemoteTypingUser(event.user_id);
+          }
+          return;
+        }
+
         // The lifecycle ID rejects old sockets, and this group check rejects a
         // malformed or misrouted event before it can enter the active chat.
         if (
@@ -185,6 +246,12 @@ export function useGroupWebSocket({
       socket.onclose = (event) => {
         if (socketRef.current === socket) socketRef.current = null;
         authenticatedRef.current = false;
+        localTypingRef.current = false;
+        lastTypingRefreshRef.current = 0;
+        if (typingStopTimerRef.current !== null) {
+          clearTimeout(typingStopTimerRef.current);
+          typingStopTimerRef.current = null;
+        }
         catchUpController?.abort();
         if (!isCurrentRun()) return;
 
@@ -204,14 +271,81 @@ export function useGroupWebSocket({
       // updating the next group's React state.
       stopped = true;
       runIdRef.current += 1;
+      const socket = socketRef.current;
+      if (
+        localTypingRef.current
+        && authenticatedRef.current
+        && socket?.readyState === WebSocket.OPEN
+      ) {
+        socket.send(createTypingStopEvent());
+      }
+      localTypingRef.current = false;
+      lastTypingRefreshRef.current = 0;
+      if (typingStopTimerRef.current !== null) {
+        clearTimeout(typingStopTimerRef.current);
+        typingStopTimerRef.current = null;
+      }
+      for (const timer of remoteTypingTimers.values()) {
+        clearTimeout(timer);
+      }
+      remoteTypingTimers.clear();
+      setTypingUsers([]);
       authenticatedRef.current = false;
       if (reconnectTimer !== undefined) clearTimeout(reconnectTimer);
       catchUpController?.abort();
-      const socket = socketRef.current;
       socketRef.current = null;
       socket?.close(1000, "Client lifecycle ended");
     };
-  }, [enabled, groupId]);
+  }, [currentUserId, enabled, groupId]);
+
+  function stopTyping(): void {
+    if (typingStopTimerRef.current !== null) {
+      clearTimeout(typingStopTimerRef.current);
+      typingStopTimerRef.current = null;
+    }
+
+    const socket = socketRef.current;
+    if (
+      localTypingRef.current
+      && authenticatedRef.current
+      && socket?.readyState === WebSocket.OPEN
+    ) {
+      socket.send(createTypingStopEvent());
+    }
+    localTypingRef.current = false;
+    lastTypingRefreshRef.current = 0;
+  }
+
+  function updateTyping(content: string): void {
+    if (!content.trim()) {
+      stopTyping();
+      return;
+    }
+
+    const socket = socketRef.current;
+    if (
+      !authenticatedRef.current
+      || !socket
+      || socket.readyState !== WebSocket.OPEN
+    ) return;
+
+    const now = Date.now();
+    if (
+      !localTypingRef.current
+      || now - lastTypingRefreshRef.current >= TYPING_REFRESH_INTERVAL_MS
+    ) {
+      socket.send(createTypingStartEvent());
+      localTypingRef.current = true;
+      lastTypingRefreshRef.current = now;
+    }
+
+    if (typingStopTimerRef.current !== null) {
+      clearTimeout(typingStopTimerRef.current);
+    }
+    // Debouncing avoids sending typing.stop between ordinary keystrokes. A
+    // start refresh is throttled separately so long typing sessions stay live.
+    typingStopTimerRef.current = setTimeout(stopTyping, TYPING_STOP_DELAY_MS);
+  }
 
   function sendMessage(content: string): boolean {
     const normalizedContent = content.trim();
@@ -229,6 +363,7 @@ export function useGroupWebSocket({
       return false;
     }
 
+    stopTyping();
     socket.send(createMessageSendEvent(normalizedContent));
     return true;
   }
@@ -238,5 +373,8 @@ export function useGroupWebSocket({
       ? connectionStatus
       : "disconnected",
     sendMessage,
+    typingUsers,
+    updateTyping,
+    stopTyping,
   };
 }

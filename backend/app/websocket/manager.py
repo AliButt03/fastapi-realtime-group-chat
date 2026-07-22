@@ -27,9 +27,13 @@ class ConnectionManager:
         self,
         group_id: int,
         event: Mapping[str, object],
+        *,
+        exclude: WebSocket | None = None,
     ) -> None:
         stale_connections: list[WebSocket] = []
         for connection in tuple(self._rooms.get(group_id, ())):
+            if connection is exclude:
+                continue
             try:
                 await connection.send_json(dict(event))
             except (OSError, RuntimeError, WebSocketDisconnect):

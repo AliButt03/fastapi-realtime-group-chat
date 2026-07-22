@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from dataclasses import dataclass
 from typing import NoReturn, cast
 
 from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
@@ -16,6 +17,9 @@ from ..schemas.websocket import (
     ConnectionAcceptedEvent,
     MessageCreatedEvent,
     MessageSendEvent,
+    TypingChangedEvent,
+    TypingStartEvent,
+    TypingStopEvent,
 )
 from ..services.acl_service import GroupMembershipRequiredError
 from ..services.group_service import GroupNotFoundError
@@ -28,20 +32,26 @@ logger = logging.getLogger(__name__)
 AUTHENTICATION_TIMEOUT_SECONDS = 10
 
 
+@dataclass(frozen=True)
+class AuthenticatedSocketUser:
+    id: int
+    full_name: str
+
+
 def authenticate_and_authorize(
     *,
     token: str,
     group_id: int,
     settings: Settings,
     session_factory: SessionFactory,
-) -> int:
+) -> AuthenticatedSocketUser:
     with session_factory() as session:
         user = resolve_current_user(token, session, settings)
         MessageService(session).require_group_access(
             group_id=group_id,
             user_id=user.id,
         )
-        return user.id
+        return AuthenticatedSocketUser(id=user.id, full_name=user.full_name)
 
 
 def persist_message(
@@ -82,6 +92,27 @@ async def reject_connection(
     raise WebSocketDisconnect(code=1008, reason=detail)
 
 
+async def broadcast_typing_change(
+    *,
+    manager: ConnectionManager,
+    websocket: WebSocket,
+    group_id: int,
+    user: AuthenticatedSocketUser,
+    is_typing: bool,
+) -> None:
+    event = TypingChangedEvent(
+        group_id=group_id,
+        user_id=user.id,
+        full_name=user.full_name,
+        is_typing=is_typing,
+    )
+    await manager.broadcast(
+        group_id,
+        event.model_dump(mode="json"),
+        exclude=websocket,
+    )
+
+
 @router.websocket("/{group_id}")
 async def group_websocket(
     websocket: WebSocket,
@@ -95,6 +126,8 @@ async def group_websocket(
     await websocket.accept()
     manager = cast(ConnectionManager, websocket.app.state.websocket_manager)
     joined_room = False
+    user: AuthenticatedSocketUser | None = None
+    is_typing = False
 
     try:
         try:
@@ -103,7 +136,7 @@ async def group_websocket(
                 timeout=AUTHENTICATION_TIMEOUT_SECONDS,
             )
             authentication = AuthenticateEvent.model_validate(payload)
-            user_id = await run_in_threadpool(
+            user = await run_in_threadpool(
                 authenticate_and_authorize,
                 token=authentication.token,
                 group_id=group_id,
@@ -149,14 +182,50 @@ async def group_websocket(
         while True:
             try:
                 payload = await websocket.receive_json()
+                event_type = payload.get("type") if isinstance(payload, dict) else None
+                if event_type == "typing.start":
+                    TypingStartEvent.model_validate(payload)
+                    is_typing = True
+                    await broadcast_typing_change(
+                        manager=manager,
+                        websocket=websocket,
+                        group_id=group_id,
+                        user=user,
+                        is_typing=True,
+                    )
+                    continue
+                if event_type == "typing.stop":
+                    TypingStopEvent.model_validate(payload)
+                    if is_typing:
+                        await broadcast_typing_change(
+                            manager=manager,
+                            websocket=websocket,
+                            group_id=group_id,
+                            user=user,
+                            is_typing=False,
+                        )
+                    is_typing = False
+                    continue
                 message_event = MessageSendEvent.model_validate(payload)
-            except (ValueError, ValidationError):
+            except (ValueError, ValidationError, AttributeError):
                 await send_error(
                     websocket,
                     code="invalid_message",
-                    detail="Send message.send with non-blank content up to 4000 characters",
+                    detail=(
+                        "Send message.send with valid content or a valid typing event"
+                    ),
                 )
                 continue
+
+            if is_typing:
+                await broadcast_typing_change(
+                    manager=manager,
+                    websocket=websocket,
+                    group_id=group_id,
+                    user=user,
+                    is_typing=False,
+                )
+                is_typing = False
 
             try:
                 # MessageService commits and refreshes the row before control
@@ -165,7 +234,7 @@ async def group_websocket(
                 message = await run_in_threadpool(
                     persist_message,
                     group_id=group_id,
-                    user_id=user_id,
+                    user_id=user.id,
                     event=message_event,
                     session_factory=session_factory,
                 )
@@ -194,4 +263,12 @@ async def group_websocket(
         pass
     finally:
         if joined_room:
+            if is_typing and user is not None:
+                await broadcast_typing_change(
+                    manager=manager,
+                    websocket=websocket,
+                    group_id=group_id,
+                    user=user,
+                    is_typing=False,
+                )
             manager.leave(group_id, websocket)

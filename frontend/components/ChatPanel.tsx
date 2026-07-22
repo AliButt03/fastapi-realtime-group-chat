@@ -1,7 +1,7 @@
-import type { FormEvent } from "react";
+import type { ChangeEvent, FormEvent } from "react";
 
 import type { Group, Message } from "@/lib/types";
-import type { ConnectionStatus } from "@/lib/websocket";
+import type { ConnectionStatus, TypingUser } from "@/lib/websocket";
 
 
 interface ChatPanelProps {
@@ -11,9 +11,22 @@ interface ChatPanelProps {
   hasOlderMessages: boolean;
   busy: boolean;
   connectionStatus: ConnectionStatus;
+  typingUsers: TypingUser[];
   onLoadOlder: () => Promise<void>;
   onReload: () => Promise<void>;
   onSend: (content: string) => Promise<boolean>;
+  onDraftChange: (content: string) => void;
+  onTypingStop: () => void;
+}
+
+
+function formatTypingUsers(users: TypingUser[]): string | null {
+  if (users.length === 1) return `${users[0].fullName} is typing…`;
+  if (users.length === 2) {
+    return `${users[0].fullName} and ${users[1].fullName} are typing…`;
+  }
+  if (users.length > 2) return `${users.length} people are typing…`;
+  return null;
 }
 
 
@@ -24,17 +37,25 @@ export function ChatPanel({
   hasOlderMessages,
   busy,
   connectionStatus,
+  typingUsers,
   onLoadOlder,
   onReload,
   onSend,
+  onDraftChange,
+  onTypingStop,
 }: ChatPanelProps) {
   async function handleSend(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
     const data = new FormData(form);
     const succeeded = await onSend(String(data.get("content")));
-    if (succeeded) form.reset();
+    if (succeeded) {
+      onTypingStop();
+      form.reset();
+    }
   }
+
+  const typingLabel = formatTypingUsers(typingUsers);
 
   return (
     <section className="messages-panel card">
@@ -98,6 +119,9 @@ export function ChatPanel({
             )}
           </div>
 
+          <p className="typing-indicator" aria-live="polite">
+            {typingLabel ?? "\u00a0"}
+          </p>
           <form className="message-form" onSubmit={handleSend}>
             <label className="sr-only" htmlFor="message-content">Message</label>
             <textarea
@@ -105,6 +129,10 @@ export function ChatPanel({
               name="content"
               maxLength={4000}
               rows={2}
+              onChange={(event: ChangeEvent<HTMLTextAreaElement>) => {
+                onDraftChange(event.currentTarget.value);
+              }}
+              onBlur={onTypingStop}
               placeholder="Write a message…"
               required
             />
